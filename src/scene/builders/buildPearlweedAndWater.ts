@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSeededRandom } from '../../sim/simulation';
+import type { SetupStage } from '../../sim/types';
 import { POOL_RADIUS, WATER_Y } from './buildBasinAndStand';
 import { LAMP_LIGHT_POS } from './buildBambooLamp';
 import {
@@ -15,6 +16,7 @@ export interface PearlweedAndWaterResult {
   waterHitTarget: THREE.Mesh;
   waterUniforms: WaterShaderUniforms;
   causticsUniforms: CausticsUniforms;
+  updateState: (stage: SetupStage, stageAnimProgress: number, growthProgress: number) => void;
   dispose: () => void;
 }
 
@@ -27,13 +29,14 @@ export function pearlweedHeightAt(x: number, z: number): number {
   const normR = Math.min(1, r / POOL_RADIUS);
   const angle = Math.atan2(z, x);
 
-  const frontHill = Math.pow(Math.max(0, Math.sin(angle)), 1.45) * 0.22;
-  const leftMound = Math.pow(Math.max(0, -Math.cos(angle - 0.35)), 1.8) * 0.13;
+  const frontHill = Math.pow(Math.max(0, Math.sin(angle)), 1.45) * 0.20;
+  const leftMound = Math.pow(Math.max(0, -Math.cos(angle - 0.35)), 1.8) * 0.14;
   const organicRipple =
-    Math.sin(x * 3.1 + z * 2.4) * 0.03 + Math.cos(x * 4.7 - z * 3.6) * 0.02;
+    Math.sin(x * 3.1 + z * 2.4) * 0.028 + Math.cos(x * 4.7 - z * 3.6) * 0.018;
 
-  const baseBowl = 0.26 + Math.pow(normR, 1.8) * 0.31 + frontHill * normR + leftMound * normR;
-  return Math.min(WATER_Y - 0.08, Math.max(0.24, baseBowl + organicRipple));
+  // 加深中心翡翠水潭（最低 0.14，四周缓坡升起，显著增强缸内纵深感）
+  const baseBowl = 0.14 + Math.pow(normR, 2.05) * 0.42 + frontHill * normR + leftMound * normR;
+  return Math.min(WATER_Y - 0.10, Math.max(0.13, baseBowl + organicRipple));
 }
 
 function createPearlweedTuftGeometry(): THREE.BufferGeometry {
@@ -97,6 +100,7 @@ export function buildPearlweedAndWater(): PearlweedAndWaterResult {
   const deepWellColor = new THREE.Color('#04170d');
   const shadowEmerald = new THREE.Color('#072916');
   const vividPearlweed = new THREE.Color('#228b22');
+  const streamSandColor = new THREE.Color('#b8ab92');
 
   for (let i = 0; i < tPos.count; i++) {
     let x = tPos.getX(i);
@@ -112,12 +116,24 @@ export function buildPearlweedAndWater(): PearlweedAndWaterResult {
     const y = pearlweedHeightAt(x, z);
     tPos.setY(i, y);
 
-    const depthT = THREE.MathUtils.clamp((y - 0.25) / 0.46, 0, 1);
+    const depthT = THREE.MathUtils.clamp((y - 0.14) / 0.48, 0, 1);
     if (depthT < 0.42) {
       col.lerpColors(deepWellColor, shadowEmerald, depthT / 0.42);
     } else {
       col.lerpColors(shadowEmerald, vividPearlweed, (depthT - 0.42) / 0.58);
     }
+
+    // S 形暖灰白溪流细沙小河道（前宽后窄，瞬间拉深水池景深与焦散通透感）
+    const pathCenterX = Math.sin(z * 1.75) * 0.24 + 0.04;
+    const pathHalfWidth = THREE.MathUtils.lerp(0.18, 0.38, THREE.MathUtils.clamp((z + 1.0) / 2.0, 0, 1));
+    const distToPath = Math.abs(x - pathCenterX);
+    const sandMask =
+      (1 - THREE.MathUtils.smoothstep(distToPath, pathHalfWidth * 0.42, pathHalfWidth)) *
+      (1 - THREE.MathUtils.smoothstep(r, POOL_RADIUS * 0.58, POOL_RADIUS * 0.88));
+    if (sandMask > 0.01) {
+      col.lerp(streamSandColor, sandMask * 0.84);
+    }
+
     colors[i * 3] = col.r;
     colors[i * 3 + 1] = col.g;
     colors[i * 3 + 2] = col.b;
@@ -165,10 +181,15 @@ export function buildPearlweedAndWater(): PearlweedAndWaterResult {
   for (let i = 0; i < tuftCount; i++) {
     const angle = rand() * Math.PI * 2;
     const u = rand();
-    // Leave a deep clear emerald hollow in center while packing hills with velvety fuzzy mounds
     const r = (0.24 + Math.pow(u, 0.56) * 0.72) * POOL_RADIUS;
-    const x = Math.cos(angle) * r;
+    let x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
+    // 为 S 形溪流白沙河道自然留白，让白沙与流动焦散清晰透出
+    const pathCenterX = Math.sin(z * 1.75) * 0.24 + 0.04;
+    const pathHalfWidth = THREE.MathUtils.lerp(0.18, 0.36, THREE.MathUtils.clamp((z + 1.0) / 2.0, 0, 1));
+    if (Math.abs(x - pathCenterX) < pathHalfWidth * 0.82 && r < POOL_RADIUS * 0.76) {
+      x += (x >= pathCenterX ? 1 : -1) * pathHalfWidth * 0.9;
+    }
     const y = pearlweedHeightAt(x, z);
 
     dummy.position.set(x, y - 0.008, z);
@@ -262,11 +283,44 @@ export function buildPearlweedAndWater(): PearlweedAndWaterResult {
   waterHitTarget.position.y = WATER_Y;
   group.add(waterHitTarget);
 
+  const updateState = (
+    _stage: SetupStage,
+    _stageAnimProgress: number,
+    evolution: number,
+  ) => {
+    const smoothRange = (v: number, a: number, b: number) => {
+      const t = Math.max(0, Math.min(1, (v - a) / Math.max(1e-4, b - a)));
+      return t * t * (3 - 2 * t);
+    };
+
+    // 水面：0.12 -> 0.32 从底床连续平滑漫升至 WATER_Y（倒转时缓缓退水）
+    const waterT = smoothRange(evolution, 0.12, 0.32);
+    waterMesh.visible = waterT > 0.01;
+    if (waterMesh.visible) {
+      const level = THREE.MathUtils.lerp(0.24, WATER_Y, waterT);
+      const radiusScale = THREE.MathUtils.lerp(0.76, 1.0, waterT);
+      waterMesh.position.y = level;
+      waterMesh.scale.set(radiusScale, 1, radiusScale);
+      waterHitTarget.position.y = level;
+    }
+
+    // 水下高珍珠草毯与 S 形溪流沙道：0.44 -> 0.72 连续平滑冒绿并茂密
+    const pearlT = smoothRange(evolution, 0.44, 0.72);
+    terrainMesh.visible = pearlT > 0.01;
+    tuftMesh.visible = pearlT > 0.01;
+    if (terrainMesh.visible) {
+      terrainMesh.position.y = THREE.MathUtils.lerp(-0.18, 0, pearlT);
+      tuftMesh.position.y = THREE.MathUtils.lerp(-0.15, 0, pearlT);
+      tuftMesh.scale.set(1, Math.max(0.04, pearlT * (0.78 + 0.22 * evolution)), 1);
+    }
+  };
+
   return {
     group,
     waterHitTarget,
     waterUniforms,
     causticsUniforms,
+    updateState,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

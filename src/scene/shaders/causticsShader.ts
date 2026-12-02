@@ -137,15 +137,29 @@ export function applyUnderwaterCausticsShader(
       ` + shader.fragmentShader;
 
     shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      /* glsl */ `
+      #include <color_fragment>
+      // 水下 Beer-Lambert 景深吸收：潭底越深越幽碧深邃，与表层水草拉开立体纵深
+      float waterDepth = clamp(0.86 - vSubWorldPos.y, 0.0, 0.78);
+      float depthAtten = 1.0 - exp(-waterDepth * 2.45);
+      vec3 abyssEmerald = vec3(0.008, 0.048, 0.030);
+      diffuseColor.rgb = mix(diffuseColor.rgb, abyssEmerald, depthAtten * 0.74);
+      `,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       /* glsl */ `
       #include <emissivemap_fragment>
       float poolDist = length(vSubWorldPos.xz);
+      float waterDepthE = clamp(0.86 - vSubWorldPos.y, 0.0, 0.78);
+      float depthCausticFade = exp(-waterDepthE * 0.85);
       // Natural sunlit spotlight aperture fading softly under the overhanging wreath shadow
       float spotMask = smoothstep(uPoolRadius * 0.94, uPoolRadius * 0.20, poolDist);
       float caust = evaluateCaustics(vSubWorldPos.xz, uTime, uRipples, uRippleCount);
       vec3 causticColor = vec3(0.54, 0.94, 0.36);
-      totalEmissiveRadiance += causticColor * caust * spotMask * (0.26 + clamp(uEnergyPulse, 0.0, 1.0) * 0.20);
+      totalEmissiveRadiance += causticColor * caust * spotMask * depthCausticFade * (0.28 + clamp(uEnergyPulse, 0.0, 1.0) * 0.20);
       `,
     );
   };

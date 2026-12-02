@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { WeatherMode } from '../../sim/types';
 import type { ProceduralTextureBundle } from '../proceduralTextures';
 
 export const BASIN_OUTER_RIM_RADIUS = 1.92;
@@ -10,6 +11,7 @@ export const POOL_RADIUS = 1.66;
 export interface BasinEnvironmentResult {
   basinGroup: THREE.Group;
   environmentGroup: THREE.Group;
+  setWeatherAtmosphere: (weather: WeatherMode) => void;
   dispose: () => void;
 }
 
@@ -134,10 +136,10 @@ export function buildBasinAndStand(textures: ProceduralTextureBundle): BasinEnvi
     new THREE.Vector2(1.85, 1.055),
     new THREE.Vector2(1.78, 1.035),
     new THREE.Vector2(1.75, 0.94),
-    new THREE.Vector2(1.69, 0.72),
-    new THREE.Vector2(1.52, 0.44),
-    new THREE.Vector2(1.24, 0.26),
-    new THREE.Vector2(0.0, 0.22),
+    new THREE.Vector2(1.69, 0.66),
+    new THREE.Vector2(1.52, 0.34),
+    new THREE.Vector2(1.24, 0.16),
+    new THREE.Vector2(0.0, 0.11),
   ];
   const ceramicGeo = new THREE.LatheGeometry(ceramicProfile, 84);
   ceramicGeo.computeVertexNormals();
@@ -257,9 +259,23 @@ export function buildBasinAndStand(textures: ProceduralTextureBundle): BasinEnvi
   backdropMesh.position.set(0, 2.2, 0.5);
   environmentGroup.add(backdropMesh);
 
+  const setWeatherAtmosphere = (weather: WeatherMode) => {
+    if (weather === 'night') {
+      backdropMat.color.set('#1a2232');
+      tableMat.color.set('#6e5c4a');
+    } else if (weather === 'rain') {
+      backdropMat.color.set('#687886');
+      tableMat.color.set('#a89b8e');
+    } else {
+      backdropMat.color.set('#ffffff');
+      tableMat.color.set('#dcc3a6');
+    }
+  };
+
   return {
     basinGroup,
     environmentGroup,
+    setWeatherAtmosphere,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

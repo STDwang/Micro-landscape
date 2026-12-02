@@ -4,13 +4,54 @@ export interface FoliageShaderUniforms {
   uTime: { value: number };
   uWindStrength: { value: number };
   uEnergyPulse: { value: number };
+  uGrowth: { value: number };
+  uVineOvergrowth: { value: number };
+  uPointerWorldPos: { value: THREE.Vector3 };
+  uPointerStrength: { value: number };
   uLampPosition: { value: THREE.Vector3 };
 }
 
 /**
- * Modular GLSL vertex sway + world-normal forwarding for instanced foliage.
+ * Modular GLSL vertex sway + organic growth expansion + pointer-responsive parting + world-normal forwarding.
  */
 export const FOLIAGE_SWAY_VERTEX_CHUNK = /* glsl */ `
+  vec4 instOrigin = vec4(0.0, 0.0, 0.0, 1.0);
+  #ifdef USE_INSTANCING
+    instOrigin = instanceMatrix * instOrigin;
+  #endif
+  vec3 instWorldOrigin = (modelMatrix * instOrigin).xyz;
+
+  // 连续平滑有机生长次序（0% -> 100% 完全无跳变，不输入时温柔缩回 0%）：
+  // 1) 缸沿顶层天胡荽 (hangDrop < 0.18)：在 uGrowth 0.0 -> 0.45 从无到有慢慢铺满浅浅一层；
+  // 2) 左右外壁垂吊藤蔓草帘 (hangDrop >= 0.18)：在 uGrowth 0.35 -> 1.0 按垂落深度从上往下一点点长出来，
+  //    用户停手倒转时则从底端一寸一寸慢慢缩回直到 0% 完全隐去！
+  float rimDist = length(instWorldOrigin.xz);
+  float radialSpread = clamp(abs(rimDist - 1.72) / 0.62, 0.0, 1.0);
+  float hangDrop = clamp((1.02 - instWorldOrigin.y) / 0.78, 0.0, 1.0);
+  float angularNoise = fract(sin(dot(instWorldOrigin.xz, vec2(12.9898, 78.233))) * 43758.5453);
+
+  float isTopRim = 1.0 - smoothstep(0.08, 0.26, hangDrop);
+  float topStart = radialSpread * 0.22 + angularNoise * 0.16;
+  float topScale = isTopRim * smoothstep(topStart, topStart + 0.20, uGrowth) * mix(0.75, 1.18, smoothstep(0.45, 1.0, uGrowth));
+
+  // 左右外壁垂吊藤蔓：严格按 hangDrop 从上往下依次萌发，uGrowth <= 0.32 时完全为 0
+  float vineStart = 0.32 + hangDrop * 0.48 + angularNoise * 0.08;
+  float vineScale = (1.0 - isTopRim) * smoothstep(vineStart, vineStart + 0.16, uGrowth) * mix(0.82, 1.22, smoothstep(0.65, 1.0, uGrowth));
+
+  float leafGrowthScale = max(topScale, vineScale);
+  transformed *= leafGrowthScale;
+
+  // 爆缸溢出超长垂蔓延伸（一直打字一直往下长，垂出木托形成震撼绿瀑！）
+  float overDrop = uVineOvergrowth * smoothstep(0.14, 0.85, hangDrop) * 0.62;
+  vec3 worldOverOffset = vec3(0.0, -overDrop, 0.0);
+  if (overDrop > 0.001) {
+    #ifdef USE_INSTANCING
+      transformed += transpose(mat3(instanceMatrix)) * worldOverOffset;
+    #else
+      transformed += worldOverOffset;
+    #endif
+  }
+
   vec4 folWorldPos = vec4(transformed, 1.0);
   vec3 folNormal = objectNormal;
   #ifdef USE_INSTANCING
@@ -28,9 +69,25 @@ export const FOLIAGE_SWAY_VERTEX_CHUNK = /* glsl */ `
   float breezeZ = cos(swayPhase * 0.88 + 0.7) * 0.009;
   float pulseLift = uEnergyPulse * 0.007 * sin(uTime * 5.0 + length(folWorldPos.xz) * 3.5);
 
-  transformed.x += breezeX * uWindStrength * tipMask;
-  transformed.z += breezeZ * uWindStrength * tipMask;
-  transformed.y += pulseLift * tipMask;
+  transformed.x += breezeX * uWindStrength * tipMask * leafGrowthScale;
+  transformed.z += breezeZ * uWindStrength * tipMask * leafGrowthScale;
+  transformed.y += pulseLift * tipMask * leafGrowthScale;
+
+  // 鼠标拂过草丛时，光标周围的叶片柔顺向两侧拨开并轻微下压
+  vec3 pointerDelta = instWorldOrigin - uPointerWorldPos;
+  float pointerDist = length(pointerDelta.xz);
+  float pointerVertMask = smoothstep(1.05, 0.12, abs(pointerDelta.y));
+  float partFactor = smoothstep(0.70, 0.05, pointerDist) * pointerVertMask * uPointerStrength * leafGrowthScale;
+  if (partFactor > 0.001) {
+    vec2 pushDir = pointerDist > 0.001 ? normalize(pointerDelta.xz) : vec2(1.0, 0.0);
+    vec3 worldOffset = vec3(pushDir.x * 0.16 * partFactor, -0.042 * partFactor, pushDir.y * 0.16 * partFactor);
+    #ifdef USE_INSTANCING
+      mat3 invRot = transpose(mat3(instanceMatrix));
+      transformed += (invRot * worldOffset) * (0.45 + 0.55 * tipMask);
+    #else
+      transformed += worldOffset * (0.45 + 0.55 * tipMask);
+    #endif
+  }
 
   vFolWorldPos = folWorldPos.xyz;
   vFolWorldNormal = folNormal;
@@ -105,13 +162,16 @@ export const FOLIAGE_SSS_FRAGMENT_CHUNK = /* glsl */ `
   float leafSpec = pow(max(dot(fN, fH), 0.0), 64.0) * (0.14 + 0.32 * topCrownMask) * lampFalloff;
   vec3 warmSpecCol = vec3(0.95, 0.89, 0.64);
 
-  // Energy pulse warm golden shimmer
-  vec3 pulseGold = vec3(0.94, 0.78, 0.26);
-  float pulseWave = clamp(uEnergyPulse, 0.0, 1.2) * (0.30 + 0.70 * topCrownMask);
+  // Energy pulse warm golden life-wave radiating softly across the foliage canopy on user input
+  vec3 pulseGold = vec3(0.98, 0.84, 0.34);
+  float radialWave = 0.55 + 0.45 * sin(fRadial * 6.5 - uTime * 7.2);
+  float pulseWave = clamp(uEnergyPulse, 0.0, 1.4) * (0.35 + 0.65 * topCrownMask) * radialWave;
 
-  totalEmissiveRadiance += diffuseColor.rgb * sssTint * sssFactor * 0.28;
-  totalEmissiveRadiance += warmSpecCol * leafSpec * 0.16;
-  totalEmissiveRadiance += pulseGold * (0.04 + 0.18 * topCrownMask) * pulseWave * (0.35 + 0.65 * vFolTipMask);
+  // 巅峰爆盆时透光与高光最饱满，停手退潮时柔和收敛
+  float vitalityGlow = mix(0.42, 1.08, smoothstep(0.15, 0.95, uGrowth));
+  totalEmissiveRadiance += diffuseColor.rgb * sssTint * sssFactor * 0.28 * vitalityGlow;
+  totalEmissiveRadiance += warmSpecCol * leafSpec * 0.16 * vitalityGlow;
+  totalEmissiveRadiance += pulseGold * (0.09 + 0.26 * topCrownMask) * pulseWave * (0.40 + 0.60 * vFolTipMask);
 `;
 
 export function createFoliageUniforms(
@@ -122,18 +182,22 @@ export function createFoliageUniforms(
     uTime: { value: 0 },
     uWindStrength: { value: windStrength },
     uEnergyPulse: { value: 0 },
+    uGrowth: { value: 1.0 },
+    uVineOvergrowth: { value: 0.0 },
+    uPointerWorldPos: { value: new THREE.Vector3(99, 99, 99) },
+    uPointerStrength: { value: 0 },
     uLampPosition: { value: lampPosition.clone() },
   };
 }
 
 /**
- * Patch a MeshStandardMaterial in-place with breeze sway, deep crevice AO (#092012),
+ * Patch a MeshStandardMaterial in-place with breeze sway, pointer parting, deep crevice AO (#092012),
  * sunlit golden-lime translucency (#a8e64c), and moist cuticle speculars.
  */
 export function applyFoliageShader(
   material: THREE.MeshStandardMaterial,
   uniforms: FoliageShaderUniforms,
-  cacheKey: string = 'hydrocotyle-foliage-v4',
+  cacheKey: string = 'hydrocotyle-foliage-v6',
   centeredRadialUv: boolean = false,
 ): void {
   const radialFlag = centeredRadialUv ? 1.0 : 0.0;
@@ -142,6 +206,10 @@ export function applyFoliageShader(
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uWindStrength = uniforms.uWindStrength;
     shader.uniforms.uEnergyPulse = uniforms.uEnergyPulse;
+    shader.uniforms.uGrowth = uniforms.uGrowth;
+    shader.uniforms.uVineOvergrowth = uniforms.uVineOvergrowth;
+    shader.uniforms.uPointerWorldPos = uniforms.uPointerWorldPos;
+    shader.uniforms.uPointerStrength = uniforms.uPointerStrength;
     shader.uniforms.uLampPosition = uniforms.uLampPosition;
     shader.uniforms.uCenteredRadialUv = { value: radialFlag };
 
@@ -150,6 +218,10 @@ export function applyFoliageShader(
       uniform float uTime;
       uniform float uWindStrength;
       uniform float uEnergyPulse;
+      uniform float uGrowth;
+      uniform float uVineOvergrowth;
+      uniform vec3 uPointerWorldPos;
+      uniform float uPointerStrength;
       uniform float uCenteredRadialUv;
       varying vec3 vFolWorldPos;
       varying vec3 vFolWorldNormal;
@@ -167,8 +239,10 @@ export function applyFoliageShader(
 
     shader.fragmentShader =
       /* glsl */ `
+      uniform float uTime;
       uniform vec3 uLampPosition;
       uniform float uEnergyPulse;
+      uniform float uGrowth;
       uniform float uCenteredRadialUv;
       varying vec3 vFolWorldPos;
       varying vec3 vFolWorldNormal;

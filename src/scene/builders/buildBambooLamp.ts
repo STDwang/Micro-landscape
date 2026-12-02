@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ProceduralTextureBundle } from '../proceduralTextures';
 import { createSeededRandom } from '../../sim/simulation';
+import type { SetupStage } from '../../sim/types';
 import {
   createDustParticlesMaterial,
   createVolumetricLightMaterial,
@@ -16,6 +17,7 @@ export interface BambooLampResult {
   group: THREE.Group;
   volumetricUniforms: VolumetricLightUniforms;
   dustUniforms: DustParticlesUniforms;
+  updateState: (stage: SetupStage, stageAnimProgress: number, growthProgress: number) => void;
   dispose: () => void;
 }
 
@@ -32,6 +34,8 @@ export function buildBambooLamp(
   const shadeGroup = new THREE.Group();
   shadeGroup.name = 'BambooShade';
   shadeGroup.position.y = LAMP_BOTTOM_Y;
+  // 去掉顶部竹编吊灯与围栏实体，仅保留其暖金主光照、空气微尘与极淡暖光晕
+  shadeGroup.visible = false;
   group.add(shadeGroup);
 
   const bottomRadius = 1.26;
@@ -170,8 +174,8 @@ export function buildBambooLamp(
   outerCone.renderOrder = 6;
   group.add(outerCone);
 
-  // 5. Delicate Floating Golden Air Dust Motes (hovering in the upper warm air above the foliage)
-  const dustCount = 72;
+  // 5. Delicate Floating Golden Air Dust Motes (hovering softly right above the foliage canopy)
+  const dustCount = 68;
   const rand = createSeededRandom(8842);
   const dustPositions = new Float32Array(dustCount * 3);
   const dustScales = new Float32Array(dustCount);
@@ -180,8 +184,8 @@ export function buildBambooLamp(
 
   for (let i = 0; i < dustCount; i++) {
     const tY = rand();
-    const y = 1.24 + tY * 1.32;
-    const maxR = THREE.MathUtils.lerp(2.35, 1.55, tY);
+    const y = 1.08 + tY * 1.05;
+    const maxR = THREE.MathUtils.lerp(2.15, 1.45, tY);
     const r = Math.sqrt(rand()) * maxR;
     const angle = rand() * Math.PI * 2;
     dustPositions[i * 3] = Math.cos(angle) * r;
@@ -208,10 +212,24 @@ export function buildBambooLamp(
   dustPoints.renderOrder = 8;
   group.add(dustPoints);
 
+  const updateState = (
+    _stage: SetupStage,
+    _stageAnimProgress: number,
+    evolution: number,
+  ) => {
+    const glowFactor = Math.max(0, Math.min(1, (evolution - 0.35) / 0.65));
+    group.visible = glowFactor > 0.02;
+    if (!group.visible) return;
+    shadeGroup.visible = false;
+    outerCone.visible = glowFactor > 0.14;
+    dustPoints.visible = glowFactor > 0.20;
+  };
+
   return {
     group,
     volumetricUniforms,
     dustUniforms,
+    updateState,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

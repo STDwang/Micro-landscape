@@ -2,9 +2,30 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::Serialize;
+use std::process::Command;
 use std::thread;
 use std::time::Duration;
 use tauri::Emitter;
+
+#[tauri::command]
+fn open_external_url(url: String) {
+    // 仅允许打开 https 链接，防止任意命令注入
+    if !url.starts_with("https://") {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("explorer").arg(&url).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(&url).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = Command::new("xdg-open").arg(&url).spawn();
+    }
+}
 
 #[cfg(target_os = "windows")]
 extern "system" {
@@ -111,6 +132,7 @@ fn spawn_global_input_pulse_thread(app: tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![open_external_url])
         .setup(|app| {
             #[cfg(target_os = "windows")]
             spawn_global_input_pulse_thread(app.handle().clone());

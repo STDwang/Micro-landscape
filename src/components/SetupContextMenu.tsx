@@ -7,6 +7,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ interface SetupContextMenuProps {
   onToggleAudio: () => void;
   onResetCamera: () => void;
   onCapturePolaroid: () => void;
+  onOpenGitHubStar: () => void;
   onTogglePin: () => void;
   onCloseDesktopWindow: () => void;
   onClose: () => void;
@@ -51,6 +53,7 @@ export function SetupContextMenu({
   onToggleAudio,
   onResetCamera,
   onCapturePolaroid,
+  onOpenGitHubStar,
   onTogglePin,
   onCloseDesktopWindow,
   onClose,
@@ -251,6 +254,21 @@ export function SetupContextMenu({
         >
           <RotateCcw className="h-3.5 w-3.5" />
           重置默认视角
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenGitHubStar();
+            onClose();
+          }}
+          className="mt-1 flex w-full cursor-pointer items-center justify-between rounded-lg border border-amber-300/25 bg-amber-300/10 px-2 py-1.5 text-amber-100 transition-colors hover:bg-amber-300/22"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
+            喜欢这口缸？点个 Star 支持
+          </span>
+          <span className="text-[10px] text-amber-200/75">GitHub ↗</span>
         </button>
       </div>
 

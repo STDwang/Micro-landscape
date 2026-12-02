@@ -315,6 +315,20 @@ export default function App() {
     engineRef.current?.resetCamera();
   }, []);
 
+  const onOpenGitHubStar = useCallback(async () => {
+    const repoUrl = 'https://github.com/STDwang/Micro-landscape';
+    if (isTauriDesktop) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('open_external_url', { url: repoUrl });
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    window.open(repoUrl, '_blank', 'noopener,noreferrer');
+  }, [isTauriDesktop]);
+
   const onCapturePolaroid = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -383,6 +397,7 @@ export default function App() {
         onToggleAudio={onToggleAudio}
         onResetCamera={onResetCamera}
         onCapturePolaroid={onCapturePolaroid}
+        onOpenGitHubStar={onOpenGitHubStar}
         onTogglePin={onTogglePin}
         onCloseDesktopWindow={onCloseDesktopWindow}
         onClose={() => setContextMenuPos(null)}

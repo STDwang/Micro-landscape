@@ -1,0 +1,6 @@
+{
+  "name": "古法水缸生态盆景 · Ceramic Basin Bonsai",
+  "description": "An interactive, warm sunlit 3D procedural ancient ceramic water basin bonsai aquarium built with Three.js, InstancedMesh foliage, and modular GLSL shaders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
